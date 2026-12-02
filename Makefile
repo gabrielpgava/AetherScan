@@ -7,12 +7,17 @@ DERIVED_DATA ?= $(CURDIR)/build/DerivedData
 CONFIGURATION ?= Debug
 ICONSET ?= AetherScan/Assets.xcassets/AppIcon.appiconset
 
-.PHONY: all build debug release run xcode icon clean help
+.PHONY: all build test debug release run xcode icon clean help
 
 all: build
 
 build:
 	$(XCODEBUILD) -project "$(PROJECT)" -scheme "$(SCHEME)" -configuration "$(CONFIGURATION)" -destination "$(DESTINATION)" -derivedDataPath "$(DERIVED_DATA)" build
+
+test:
+	mkdir -p "$(DERIVED_DATA)"
+	xcrun swiftc AetherScan/Support/Localization.swift AetherScan/Models/WiFiNetwork.swift Tests/ChannelAnalysisChecks.swift -o "$(DERIVED_DATA)/ChannelAnalysisChecks"
+	"$(DERIVED_DATA)/ChannelAnalysisChecks"
 
 debug:
 	$(MAKE) build CONFIGURATION=Debug
@@ -48,6 +53,7 @@ help:
 	  '  make / make build  Build Debug (default)' \
 	  '  make debug         Build Debug' \
 	  '  make release       Build Release' \
+	  '  make test          Run offline channel analysis checks' \
 	  '  make run           Build Debug and open the app' \
 	  '  make xcode         Open the Xcode project' \
 	  '  make icon          Regenerate the app icon and Retina sizes' \

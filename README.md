@@ -99,6 +99,7 @@ Outros comandos disponíveis:
 | `make` ou `make build` | Compila a configuração escolhida, por padrão **Debug**. |
 | `make debug` | Compila a versão Debug. |
 | `make release` | Compila a versão Release. |
+| `make test` | Verifica diagnóstico e recomendações com dados sintéticos, sem abrir o app nem usar a rede. |
 | `make run` | Compila Debug e abre o aplicativo. |
 | `make xcode` | Abre o projeto no Xcode. |
 | `make icon` | Regenera o ícone e as resoluções de imagem a partir do script Swift. |

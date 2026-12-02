@@ -24,6 +24,14 @@ enum WiFiBand: String, CaseIterable, Identifiable {
         default: return nil
         }
     }
+
+    func frequencyMHz(for channel: Int) -> Int {
+        switch self {
+        case .twoFour: channel == 14 ? 2_484 : 2_407 + channel * 5
+        case .five: 5_000 + channel * 5
+        case .six: 5_950 + channel * 5
+        }
+    }
 }
 
 struct WiFiNetwork: Identifiable, Hashable {
@@ -145,7 +153,7 @@ enum ChannelDiagnostics {
     static func health(for target: WiFiNetwork, among networks: [WiFiNetwork]) -> ChannelHealth {
         guard let band = target.band, let channel = target.channel else { return .unavailable }
 
-        let peers = networks.filter { $0.id != target.id && $0.band == band }
+        let peers = networks.lazy.filter { $0.id != target.id && $0.band == band }
 
         if peers.contains(where: { $0.channel == channel }) {
             return .coChannel
@@ -162,12 +170,12 @@ enum ChannelDiagnostics {
             return .overlap
         }
 
-        let targetFrequency = Double(target.frequencyMHz ?? (2_407 + channel * 5))
+        let targetFrequency = Double(target.frequencyMHz ?? band.frequencyMHz(for: channel))
         let targetHalfWidth = Double(target.channelWidthMHz ?? 20) / 2
 
         let hasAdjacentOverlap = peers.contains { peer in
             guard let peerChannel = peer.channel else { return false }
-            let peerFrequency = Double(peer.frequencyMHz ?? (2_407 + peerChannel * 5))
+            let peerFrequency = Double(peer.frequencyMHz ?? band.frequencyMHz(for: peerChannel))
             let peerHalfWidth = Double(peer.channelWidthMHz ?? 20) / 2
             return abs(targetFrequency - peerFrequency) < targetHalfWidth + peerHalfWidth
         }
@@ -183,45 +191,38 @@ struct ChannelRecommendation {
     var title: String { L10n.text("format.channel", channel) }
 
     static func best2_4GHz(in networks: [WiFiNetwork]) -> ChannelRecommendation {
-        [1, 6, 11]
-            .map { ChannelRecommendation(channel: $0, estimatedLoad: load(for: $0, band: .twoFour, in: networks)) }
-            .min {
-                if $0.estimatedLoad == $1.estimatedLoad { return $0.channel < $1.channel }
-                return $0.estimatedLoad < $1.estimatedLoad
-            }!
+        best(in: networks, band: .twoFour, candidates: [1, 6, 11])!
     }
 
     static func best5GHz(in networks: [WiFiNetwork], supportedChannels: [Int]) -> ChannelRecommendation? {
-        let candidates = Array(Set(supportedChannels)).sorted()
+        best(in: networks, band: .five, candidates: Array(Set(supportedChannels)))
+    }
+
+    private static func best(
+        in networks: [WiFiNetwork], band: WiFiBand, candidates: [Int]
+    ) -> ChannelRecommendation? {
         guard !candidates.isEmpty else { return nil }
 
+        let signals = networks.compactMap { network -> (frequency: Double, width: Double, weight: Double)? in
+            guard !network.isCurrent, network.band == band, let frequency = network.frequencyMHz else { return nil }
+            let boundedRSSI = min(-20, max(-100, network.rssi))
+            return (Double(frequency), Double(network.channelWidthMHz ?? 20), pow(10, Double(boundedRSSI + 100) / 20))
+        }
+
         return candidates
-            .map { ChannelRecommendation(channel: $0, estimatedLoad: load(for: $0, band: .five, in: networks)) }
+            .lazy.map { channel in
+                let candidateFrequency = Double(band.frequencyMHz(for: channel))
+                let load = signals.reduce(0.0) { total, signal in
+                    let totalHalfWidth = (20 + signal.width) / 2
+                    let distance = abs(candidateFrequency - signal.frequency)
+                    let overlap = max(0, totalHalfWidth - distance) / totalHalfWidth
+                    return total + signal.weight * overlap
+                }
+                return ChannelRecommendation(channel: channel, estimatedLoad: load)
+            }
             .min {
                 if $0.estimatedLoad == $1.estimatedLoad { return $0.channel < $1.channel }
                 return $0.estimatedLoad < $1.estimatedLoad
-            }
-    }
-
-    private static func load(for channel: Int, band: WiFiBand, in networks: [WiFiNetwork]) -> Double {
-        let candidateFrequency: Double
-        switch band {
-        case .twoFour: candidateFrequency = Double(channel == 14 ? 2_484 : 2_407 + channel * 5)
-        case .five: candidateFrequency = Double(5_000 + channel * 5)
-        case .six: candidateFrequency = Double(5_950 + channel * 5)
-        }
-
-        return networks
-            .filter { !$0.isCurrent && $0.band == band && $0.frequencyMHz != nil }
-            .reduce(0) { total, network in
-                let networkFrequency = Double(network.frequencyMHz ?? Int(candidateFrequency))
-                let networkWidth = Double(network.channelWidthMHz ?? 20)
-                let totalHalfWidth = (20 + networkWidth) / 2
-                let distance = abs(candidateFrequency - networkFrequency)
-                let overlap = max(0, totalHalfWidth - distance) / totalHalfWidth
-                let boundedRSSI = min(-20, max(-100, network.rssi))
-                let signalWeight = pow(10, Double(boundedRSSI + 100) / 20)
-                return total + signalWeight * overlap
             }
     }
 }

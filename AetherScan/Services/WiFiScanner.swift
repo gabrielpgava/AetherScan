@@ -55,7 +55,7 @@ struct WiFiScanner {
                 band: band,
                 channelWidthMHz: Self.widthInMHz(channel),
                 rssi: interface.rssiValue(),
-                frequencyMHz: band.map { Self.frequencyMHz(channel: channelNumber, band: $0) },
+                frequencyMHz: band?.frequencyMHz(for: channelNumber),
                 isCurrent: true
             )
             byIdentifier[network.id] = network
@@ -99,9 +99,7 @@ struct WiFiScanner {
             band: band,
             channelWidthMHz: channel.flatMap(widthInMHz),
             rssi: Int(result.rssiValue),
-            frequencyMHz: channelNumber.flatMap { number in
-                band.map { frequencyMHz(channel: number, band: $0) }
-            },
+            frequencyMHz: channelNumber.flatMap { band?.frequencyMHz(for: $0) },
             isCurrent: isCurrent
         )
     }
@@ -130,14 +128,6 @@ struct WiFiScanner {
         case .width80MHz: 80
         case .width160MHz: 160
         default: nil
-        }
-    }
-
-    private static func frequencyMHz(channel: Int, band: WiFiBand) -> Int {
-        switch band {
-        case .twoFour: channel == 14 ? 2_484 : 2_407 + channel * 5
-        case .five: 5_000 + channel * 5
-        case .six: 5_950 + channel * 5
         }
     }
 }
