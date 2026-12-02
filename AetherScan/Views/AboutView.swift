@@ -8,6 +8,24 @@ struct AboutView: View {
     private let companyWebsite = URL(string: "https://www.idealopposite.com")!
 
     var body: some View {
+        ScrollView {
+            aboutContent
+                .padding(26)
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
+        }
+        .frame(minWidth: 380, minHeight: 300)
+        .alert(L10n.text("update.confirm.title"), isPresented: $isInstallConfirmationPresented) {
+            Button(L10n.text("update.confirm.install")) {
+                updateController.installUpdate()
+            }
+            Button(L10n.text("update.confirm.cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("update.confirm.message"))
+        }
+    }
+
+    private var aboutContent: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 16) {
                 Image(nsImage: NSApplication.shared.applicationIconImage)
@@ -25,7 +43,7 @@ struct AboutView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     Text(L10n.text("about.version", appVersion))
                         .font(.footnote)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                 }
 
                 Spacer(minLength: 0)
@@ -39,7 +57,7 @@ struct AboutView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(width: 72, height: 72)
-                    .accessibilityLabel(L10n.text("about.companyLogo"))
+                    .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.text("about.developedBy"))
@@ -73,18 +91,6 @@ struct AboutView: View {
             .padding(.top, 18)
 
             updatesSection
-
-            Spacer(minLength: 0)
-        }
-        .padding(26)
-        .frame(width: 500, height: 500)
-        .alert(L10n.text("update.confirm.title"), isPresented: $isInstallConfirmationPresented) {
-            Button(L10n.text("update.confirm.install")) {
-                updateController.installUpdate()
-            }
-            Button(L10n.text("update.confirm.later"), role: .cancel) {}
-        } message: {
-            Text(L10n.text("update.confirm.message"))
         }
     }
 
@@ -99,7 +105,7 @@ struct AboutView: View {
                         .font(.headline)
                     Text(updateController.statusMessage)
                         .font(.footnote)
-                        .foregroundStyle(updateController.failureMessageKey == nil ? Color.secondary : Color.orange)
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -109,6 +115,7 @@ struct AboutView: View {
                     ProgressView()
                         .controlSize(.small)
                         .padding(.top, 3)
+                        .accessibilityHidden(true)
                 } else if updateController.hasReadyUpdate {
                     Button(L10n.text("update.installButton")) {
                         isInstallConfirmationPresented = true
@@ -131,7 +138,7 @@ struct AboutView: View {
             if updateController.hasReadyUpdate {
                 Text(L10n.text("update.integrityNote"))
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

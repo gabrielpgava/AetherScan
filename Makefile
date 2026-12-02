@@ -18,6 +18,14 @@ test:
 	mkdir -p "$(DERIVED_DATA)"
 	xcrun swiftc AetherScan/Support/Localization.swift AetherScan/Models/WiFiNetwork.swift Tests/ChannelAnalysisChecks.swift -o "$(DERIVED_DATA)/ChannelAnalysisChecks"
 	"$(DERIVED_DATA)/ChannelAnalysisChecks"
+	@set -eu; \
+	  fixture=$$(mktemp -d "$(DERIVED_DATA)/aetherscan-update-checks.XXXXXX"); \
+	  trap 'rm -rf "$$fixture"' EXIT; \
+	  printf '%s\n' 'int main(void) { return 0; }' > "$$fixture/main.c"; \
+	  xcrun clang -arch arm64 -arch x86_64 "$$fixture/main.c" -o "$$fixture/universal"; \
+	  xcrun lipo "$$fixture/universal" -thin arm64 -output "$$fixture/thin"; \
+	  xcrun swiftc AetherScan/Support/Localization.swift AetherScan/Services/AppUpdateController.swift Tests/AppUpdateRestoreChecks.swift -o "$$fixture/restore-checks"; \
+	  CFFIXED_USER_HOME="$$fixture" "$$fixture/restore-checks" "$$fixture/universal" "$$fixture/thin"
 
 debug:
 	$(MAKE) build CONFIGURATION=Debug
@@ -53,7 +61,7 @@ help:
 	  '  make / make build  Build Debug (default)' \
 	  '  make debug         Build Debug' \
 	  '  make release       Build Release' \
-	  '  make test          Run offline channel analysis checks' \
+	  '  make test          Run offline channel analysis and update cache checks' \
 	  '  make run           Build Debug and open the app' \
 	  '  make xcode         Open the Xcode project' \
 	  '  make icon          Regenerate the app icon and Retina sizes' \

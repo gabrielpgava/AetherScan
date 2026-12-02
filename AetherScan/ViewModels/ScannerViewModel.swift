@@ -20,15 +20,24 @@ enum ScannerStatus: Equatable {
 @MainActor
 final class ScannerViewModel: ObservableObject {
     @Published private(set) var status: ScannerStatus = .idle
-    @Published private(set) var networks: [WiFiNetwork] = []
-    @Published private(set) var currentConnection: CurrentConnection?
-    @Published private(set) var supported5GHzChannels: [Int] = []
-    @Published private(set) var scannedAt: Date?
+    @Published private(set) var snapshot: ScanSnapshot?
+
+    var currentConnection: CurrentConnection? {
+        status == .ready ? snapshot?.currentConnection : nil
+    }
+
+    var canRefresh: Bool {
+        switch status {
+        case .idle, .ready, .failed: true
+        case .scanning, .awaitingPermission, .permissionDenied, .restricted: false
+        }
+    }
 
     private let permission = LocationPermissionService()
     private let scanner = WiFiScanner()
     private let scanQueue = DispatchQueue(label: "com.aetherscan.scan", qos: .userInitiated)
     private var hasStarted = false
+    private var scanID: UUID?
 
     init() {
         permission.onAuthorizationChange = { [weak self] authorization in
@@ -43,6 +52,7 @@ final class ScannerViewModel: ObservableObject {
     }
 
     func refresh() {
+        guard canRefresh else { return }
         switch permission.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
             performScan()
@@ -50,11 +60,11 @@ final class ScannerViewModel: ObservableObject {
             status = .awaitingPermission
             permission.requestWhenInUseAuthorization()
         case .denied:
-            status = .permissionDenied
+            invalidateScan(status: .permissionDenied)
         case .restricted:
-            status = .restricted
+            invalidateScan(status: .restricted)
         @unknown default:
-            status = .permissionDenied
+            invalidateScan(status: .permissionDenied)
         }
     }
 
@@ -74,34 +84,41 @@ final class ScannerViewModel: ObservableObject {
                 performScan()
             }
         case .denied:
-            if status == .awaitingPermission { status = .permissionDenied }
+            invalidateScan(status: .permissionDenied)
         case .restricted:
-            if status == .awaitingPermission { status = .restricted }
+            invalidateScan(status: .restricted)
         case .notDetermined:
-            break
+            if status != .awaitingPermission { invalidateScan(status: .idle) }
         @unknown default:
-            if status == .awaitingPermission { status = .permissionDenied }
+            invalidateScan(status: .permissionDenied)
         }
+    }
+
+    private func invalidateScan(status: ScannerStatus) {
+        scanID = nil
+        if snapshot != nil { snapshot = nil }
+        if self.status != status { self.status = status }
     }
 
     private func performScan() {
         guard !status.isScanning else { return }
+        let id = UUID()
+        scanID = id
         status = .scanning
 
         scanQueue.async { [weak self, scanner] in
             do {
                 let snapshot = try scanner.scan()
                 DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.networks = snapshot.networks
-                    self.currentConnection = snapshot.currentConnection
-                    self.supported5GHzChannels = snapshot.supported5GHzChannels
-                    self.scannedAt = snapshot.scannedAt
+                    guard let self, self.scanID == id else { return }
+                    self.scanID = nil
+                    self.snapshot = snapshot
                     self.status = .ready
                 }
             } catch {
                 DispatchQueue.main.async {
-                    guard let self else { return }
+                    guard let self, self.scanID == id else { return }
+                    self.scanID = nil
                     let message: String
                     if case WiFiScannerError.interfaceUnavailable = error {
                         message = L10n.text("error.interfaceUnavailable")

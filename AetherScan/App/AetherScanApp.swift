@@ -8,9 +8,10 @@ struct AetherScanApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .frame(minWidth: 920, minHeight: 680)
                 .environmentObject(updateController)
         }
+        .defaultSize(width: 960, height: 680)
+        .windowResizability(.contentMinSize)
         .windowStyle(.automatic)
         .windowToolbarStyle(.unified)
         .commands {
@@ -25,13 +26,37 @@ struct AetherScanApp: App {
                 }
                 .disabled(updateController.isBusy || updateController.hasReadyUpdate)
             }
+            ScanCommands()
         }
 
         Window(L10n.text("about.title"), id: "about") {
             AboutView()
                 .environmentObject(updateController)
-                .frame(width: 500, height: 500)
         }
-        .windowResizability(.contentSize)
+        .defaultSize(width: 500, height: 560)
+        .windowResizability(.contentMinSize)
+    }
+}
+
+private struct ScanCommands: Commands {
+    @FocusedValue(\.refreshScan) private var refreshScan
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button(L10n.text("button.refresh")) { refreshScan?() }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(refreshScan == nil)
+        }
+    }
+}
+
+extension FocusedValues {
+    private struct RefreshScanKey: FocusedValueKey {
+        typealias Value = () -> Void
+    }
+
+    var refreshScan: (() -> Void)? {
+        get { self[RefreshScanKey.self] }
+        set { self[RefreshScanKey.self] = newValue }
     }
 }

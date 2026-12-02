@@ -42,7 +42,7 @@ Tudo isso em uma interface nativa, com suporte a **português brasileiro e ingl�
 | **Saúde do canal** | Classifica condições como canal livre, canal compartilhado, sobreposição ou informação indisponível, a partir de regras heurísticas. |
 | **Sugestão para 2,4 GHz** | Compara os canais **1, 6 e 11** e seleciona aquele com menor carga estimada entre as redes observadas. |
 | **Sugestão para 5 GHz** | Compara canais de 5 GHz informados como compatíveis com a interface Wi-Fi do Mac e sugere o de menor carga estimada. |
-| **Atualização manual** | Inicia nova varredura pelo botão **Atualizar** ou pelo atalho **⌘R**. |
+| **Atualização manual** | Inicia nova varredura pelo botão **Atualizar**, pela barra de menus ou pelo atalho **⌘R**. |
 | **Estados e permissões** | Mostra orientações quando a localização não foi autorizada, a interface está indisponível ou a varredura falha. |
 | **Interface macOS** | Utiliza tabelas, materiais translúcidos, elementos acessíveis e adaptação à aparência clara/escura do sistema. |
 
@@ -99,7 +99,7 @@ Outros comandos disponíveis:
 | `make` ou `make build` | Compila a configuração escolhida, por padrão **Debug**. |
 | `make debug` | Compila a versão Debug. |
 | `make release` | Compila a versão Release. |
-| `make test` | Verifica diagnóstico e recomendações com dados sintéticos, sem abrir o app nem usar a rede. |
+| `make test` | Verifica diagnóstico, recomendações e validação do cache de atualização com dados sintéticos, sem abrir o app nem usar a rede. |
 | `make run` | Compila Debug e abre o aplicativo. |
 | `make xcode` | Abre o projeto no Xcode. |
 | `make icon` | Regenera o ícone e as resoluções de imagem a partir do script Swift. |
@@ -129,12 +129,14 @@ O AetherScan verifica a release estável do GitHub ao iniciar, no máximo uma ve
 
 Releases compatíveis devem anexar `AetherScan-<versão>-macOS-universal.zip` e publicar o digest SHA-256 do asset no GitHub. O updater não envia dados da varredura.
 
+Se uma atualização estiver em cache, o app confere novamente o identificador, a versão, a integridade da assinatura e as duas arquiteturas do aplicativo antes de oferecer a instalação. Essa etapa não repete a verificação do SHA-256 do ZIP.
+
 ## Como usar
 
 1. **Abra o aplicativo.** A primeira varredura começa automaticamente.
 2. **Autorize a Localização**, se solicitada. Isso permite ao macOS expor informações como SSIDs e BSSIDs.
 3. **Confira sua conexão atual** no cartão superior, quando ela estiver disponível.
-4. **Explore a tabela** de redes e filtre por faixa ou selecione **Minha rede**.
+4. **Explore a tabela** de redes: ordene por canal ou intensidade do sinal nos cabeçalhos e filtre por faixa ou por **Minha rede**.
 5. **Observe a saúde dos canais** para identificar possíveis disputas ou sobreposições.
 6. **Consulte os canais recomendados** de 2,4 GHz e 5 GHz. A indicação é uma estimativa baseada no ambiente visível naquele momento.
 7. Pressione **Atualizar** ou **⌘R** para obter uma nova leitura.
@@ -144,6 +146,7 @@ Releases compatíveis devem anexar `AetherScan-<versão>-macOS-universal.zip` e 
 - **Permissão negada:** abra **Ajustes do Sistema → Privacidade e Segurança → Serviços de Localização**, autorize o AetherScan e retorne ao aplicativo.
 - **Acesso restrito:** verifique as políticas e os ajustes de segurança do Mac.
 - **Nenhuma interface encontrada:** ative o Wi-Fi e confira se existe uma interface disponível.
+- **Falha após uma leitura bem-sucedida:** a última leitura disponível continua visível, identificada pelo horário da coleta. Use **Tentar Novamente** para atualizá-la.
 - **Nenhuma rede listada ou dados incompletos:** revise a autorização, a disponibilidade do Wi-Fi e as limitações do hardware ou do macOS; depois, execute outra varredura.
 - **Erro de compilação:** confirme que o Xcode completo está instalado e selecionado para o `xcodebuild`.
 

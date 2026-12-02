@@ -214,6 +214,28 @@ final class AppUpdateController: ObservableObject {
             return
         }
 
+        let needsAuthorization = requiresAdministratorAuthorization
+        failureMessageKey = nil
+        phase = .installing
+        updateTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.updateTask = nil }
+
+            do {
+                guard let version = self.availableVersion.flatMap(SemanticVersion.init) else {
+                    throw UpdateError.verificationFailed
+                }
+                try await self.validateStagedApp(at: stagedAppURL, version: version)
+            } catch {
+                self.rejectPendingUpdate()
+                return
+            }
+
+            self.launchInstaller(from: stagedAppURL, to: destination, needsAuthorization: needsAuthorization)
+        }
+    }
+
+    private func launchInstaller(from stagedAppURL: URL, to destination: URL, needsAuthorization: Bool) {
         let markerID = UUID().uuidString
         let destinationDirectory = destination.deletingLastPathComponent()
         let readyMarker = destinationDirectory.appendingPathComponent(".AetherScan-update-\(markerID).ready")
@@ -223,8 +245,6 @@ final class AppUpdateController: ObservableObject {
         )
 
         defaults.set(availableVersion, forKey: Self.installAttemptKey)
-        failureMessageKey = nil
-        phase = .installing
 
         let arguments = [
             String(ProcessInfo.processInfo.processIdentifier),
@@ -235,7 +255,7 @@ final class AppUpdateController: ObservableObject {
         ]
 
         let process = Process()
-        if requiresAdministratorAuthorization {
+        if needsAuthorization {
             process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             let commandArguments = ["/bin/sh", "-c", Self.installScript, "aetherscan-update"] + arguments
             let shellCommand = commandArguments.map(Self.shellQuoted).joined(separator: " ")
@@ -358,7 +378,12 @@ final class AppUpdateController: ObservableObject {
             throw UpdateError.verificationFailed
         }
 
-        let updateDirectory = updatesRoot.appendingPathComponent(release.version.description, isDirectory: true)
+        let updateDirectory = releaseDirectory(for: release.version)
+        guard updatesRoot.resolvingSymlinksInPath().path == updatesRoot.path,
+              updateDirectory.resolvingSymlinksInPath().path == updateDirectory.path
+        else {
+            throw UpdateError.verificationFailed
+        }
         if FileManager.default.fileExists(atPath: updateDirectory.path) {
             try FileManager.default.removeItem(at: updateDirectory)
         }
@@ -374,16 +399,24 @@ final class AppUpdateController: ObservableObject {
             arguments: ["-x", "-k", archiveURL.path, extractionDirectory.path]
         )
 
-        let candidateApp = extractionDirectory.appendingPathComponent("AetherScan.app", isDirectory: true)
-        guard let candidateBundle = Bundle(url: candidateApp),
-              candidateBundle.bundleIdentifier == Bundle.main.bundleIdentifier,
-              let bundleVersion = candidateBundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-              SemanticVersion(bundleVersion) == release.version,
-              let executableName = candidateBundle.object(forInfoDictionaryKey: "CFBundleExecutable") as? String,
-              FileManager.default.fileExists(
-                atPath: candidateApp.appendingPathComponent("Contents/MacOS", isDirectory: true)
-                    .appendingPathComponent(executableName).path
-              )
+        let candidateApp = pendingAppURL(for: release.version)
+        try await validateStagedApp(at: candidateApp, version: release.version)
+        return candidateApp
+    }
+
+    private func validateStagedApp(at candidateApp: URL, version: SemanticVersion) async throws {
+        guard version > installedVersion, isManagedApp(candidateApp, version: version) else {
+            throw UpdateError.verificationFailed
+        }
+
+        // Read the staged metadata from disk again rather than using Bundle's cached metadata.
+        guard let infoData = try? Data(contentsOf: candidateApp.appendingPathComponent("Contents/Info.plist")),
+               let info = try? PropertyListSerialization.propertyList(from: infoData, format: nil) as? [String: Any],
+               info["CFBundleIdentifier"] as? String == "com.aetherscan.mac",
+               let bundleVersion = info["CFBundleShortVersionString"] as? String,
+               SemanticVersion(bundleVersion) == version,
+               let executableName = info["CFBundleExecutable"] as? String,
+               !executableName.isEmpty, executableName != ".", executableName != "..", !executableName.contains("/")
         else {
             throw UpdateError.verificationFailed
         }
@@ -393,14 +426,13 @@ final class AppUpdateController: ObservableObject {
             arguments: ["--verify", "--deep", "--strict", candidateApp.path]
         )
         let candidateExecutable = candidateApp.appendingPathComponent("Contents/MacOS", isDirectory: true)
-            .appendingPathComponent(executableName).path
+            .appendingPathComponent(executableName)
         for architecture in ["arm64", "x86_64"] {
             try await Self.runProcess(
                 "/usr/bin/lipo",
-                arguments: [candidateExecutable, "-verify_arch", architecture]
+                arguments: [candidateExecutable.path, "-verify_arch", architecture]
             )
         }
-        return candidateApp
     }
 
     private func restoreSavedUpdateState() {
@@ -413,42 +445,82 @@ final class AppUpdateController: ObservableObject {
             return
         }
 
-        if let pendingVersionString = defaults.string(forKey: Self.pendingVersionKey),
-           let pendingVersion = SemanticVersion(pendingVersionString),
-           pendingVersion > installedVersion,
-           let pendingPath = defaults.string(forKey: Self.pendingPathKey),
-           FileManager.default.fileExists(atPath: pendingPath) {
-            availableVersion = pendingVersion.description
-            stagedAppURL = URL(fileURLWithPath: pendingPath)
-            phase = .ready
+        let pendingVersionString = defaults.string(forKey: Self.pendingVersionKey)
+        let pendingPath = defaults.string(forKey: Self.pendingPathKey)
+        guard pendingVersionString != nil || pendingPath != nil else {
             if attemptedVersion != nil {
+                defaults.removeObject(forKey: Self.installAttemptKey)
                 failureMessageKey = "update.status.installFailed"
+                phase = .failed
             }
             return
         }
 
-        if attemptedVersion != nil {
+        guard let pendingVersion = pendingVersionString.flatMap(SemanticVersion.init),
+              let pendingPath, pendingPath == pendingAppURL(for: pendingVersion).path
+        else {
+            rejectPendingUpdate()
+            return
+        }
+        guard pendingVersion > installedVersion else {
+            discardPendingUpdate()
             defaults.removeObject(forKey: Self.installAttemptKey)
-            failureMessageKey = "update.status.installFailed"
-            phase = .failed
+            phase = .upToDate
+            return
+        }
+
+        let candidateApp = pendingAppURL(for: pendingVersion)
+        phase = .checking
+        updateTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.updateTask = nil }
+
+            do {
+                try await self.validateStagedApp(at: candidateApp, version: pendingVersion)
+                self.availableVersion = pendingVersion.description
+                self.stagedAppURL = candidateApp
+                self.failureMessageKey = attemptedVersion == nil ? nil : "update.status.installFailed"
+                self.phase = .ready
+            } catch {
+                self.rejectPendingUpdate()
+            }
         }
     }
 
+    private func rejectPendingUpdate() {
+        discardPendingUpdate()
+        defaults.removeObject(forKey: Self.installAttemptKey)
+        failureMessageKey = UpdateError.verificationFailed.messageKey
+        phase = .failed
+    }
+
     private func discardPendingUpdate() {
-        if let pendingPath = defaults.string(forKey: Self.pendingPathKey) {
-            let pendingURL = URL(fileURLWithPath: pendingPath).standardizedFileURL
-            let managedRoot = updatesRoot.standardizedFileURL.path + "/"
-            if pendingURL.path.hasPrefix(managedRoot) {
-                let releaseDirectory = pendingURL
-                    .deletingLastPathComponent()
-                    .deletingLastPathComponent()
-                try? FileManager.default.removeItem(at: releaseDirectory)
+        if let version = defaults.string(forKey: Self.pendingVersionKey).flatMap(SemanticVersion.init),
+           let path = defaults.string(forKey: Self.pendingPathKey),
+           isManagedApp(URL(fileURLWithPath: path), version: version) {
+            let directory = releaseDirectory(for: version)
+            if directory.resolvingSymlinksInPath().path == directory.path {
+                try? FileManager.default.removeItem(at: directory)
             }
         }
         defaults.removeObject(forKey: Self.pendingPathKey)
         defaults.removeObject(forKey: Self.pendingVersionKey)
         stagedAppURL = nil
         availableVersion = nil
+    }
+
+    private func isManagedApp(_ app: URL, version: SemanticVersion) -> Bool {
+        app.path == pendingAppURL(for: version).path && app.resolvingSymlinksInPath().path == app.path
+    }
+
+    private func pendingAppURL(for version: SemanticVersion) -> URL {
+        releaseDirectory(for: version)
+            .appendingPathComponent("Extracted", isDirectory: true)
+            .appendingPathComponent("AetherScan.app", isDirectory: true)
+    }
+
+    private func releaseDirectory(for version: SemanticVersion) -> URL {
+        updatesRoot.appendingPathComponent(version.description, isDirectory: true)
     }
 
     private var installBundleURL: URL {
@@ -461,6 +533,7 @@ final class AppUpdateController: ObservableObject {
 
     private var updatesRoot: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .resolvingSymlinksInPath()
             .appendingPathComponent("AetherScan", isDirectory: true)
             .appendingPathComponent("Updates", isDirectory: true)
     }
